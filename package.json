@@ -1,6 +1,6 @@
 {
   "name": "@classytic/mcp-bridge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Expose a browser extension (or any app that can open a WebSocket) to MCP clients — Claude Code, Codex, Gemini CLI. A local relay speaks MCP over stdio; the extension dials it and serves MCP sessions. Versioned wire contract, origin + token checks, local files, reconnect, conformance suite.",
   "type": "module",
   "sideEffects": false,
@@ -65,13 +65,17 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run check && npm run check:peers && npm run typecheck && npm run build && npm test",
-    "push": "classytic-push"
+    "prepublishOnly": "pnpm run check && pnpm run check:peers && pnpm run typecheck && pnpm run build && pnpm test && pnpm run typecheck:dist && pnpm run lint:package",
+    "push": "classytic-push",
+    "changeset": "changeset",
+    "lint:package": "publint --strict --pack pnpm && pnpm pack --out node_modules/.cache/lint-package.tgz && attw node_modules/.cache/lint-package.tgz --profile esm-only",
+    "lint:dependencies": "knip && knip --production",
+    "typecheck:dist": "node tests/dist-check/run.mjs"
   },
   "peerDependencies": {
-    "@classytic/primitives": ">=0.37.0",
-    "@modelcontextprotocol/client": ">=2.4.0",
-    "@modelcontextprotocol/server": ">=2.4.0",
+    "@classytic/primitives": "catalog:peer",
+    "@modelcontextprotocol/client": "catalog:peer",
+    "@modelcontextprotocol/server": "catalog:peer",
     "ws": ">=8.23.0"
   },
   "peerDependenciesMeta": {
@@ -86,18 +90,23 @@
     }
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.4",
-    "@classytic/dev-tools": "^0.2.1",
-    "@classytic/primitives": "^0.37.0",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "@types/node": "^26.6.6",
+    "@arethetypeswrong/cli": "catalog:",
+    "@biomejs/biome": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@classytic/dev-tools": "catalog:fleet",
+    "@classytic/primitives": "catalog:fleet",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
+    "@types/node": "catalog:",
     "@types/ws": "^8.18.2",
-    "tsdown": "^0.23.3",
-    "typescript": "~7.0.2",
-    "vitest": "^5.0.5",
-    "ws": "^8.23.0",
-    "zod": "^4.6.7"
+    "knip": "catalog:",
+    "publint": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "ws": "catalog:",
+    "zod": "catalog:"
   },
   "publishConfig": {
     "access": "public"
@@ -121,5 +130,6 @@
   ],
   "overrides": {
     "typescript": "$typescript"
-  }
+  },
+  "packageManager": "pnpm@12.28.0"
 }

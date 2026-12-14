@@ -33,17 +33,12 @@ export default defineConfig({
   publint: "ci-only",
   attw: "ci-only",
   failOnWarn: "ci-only",
+  // TypeScript 7.0 is pinned deliberately (fleet catalog); tsdown 0.23 warns that its tsgo
+  // declaration generator is deprecated there. Exactly that message: any other warning still fails CI.
+  suppressWarnings: ["The `tsgo` generator on TypeScript 7.0 is deprecated"],
   deps: {
     // Zero runtime `dependencies` — every import from node_modules is a
     // peer, never inlined.
-    skipNodeModulesBundle: true,
-    neverBundle: [
-      /^@classytic\//,
-      /^@modelcontextprotocol\//,
-      "ws",
-      /^node:/,
-      // Dev-only — never reachable from src/ outside ./testing.
-      "vitest",
-    ],
+    neverBundle: true,
   },
 });

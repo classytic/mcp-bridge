@@ -158,6 +158,59 @@ async function nativeHostCommand(opts: RelayCliOptions, argv: readonly string[])
   });
 }
 
+/**
+ * Add `origins` to the server's config (kept: never duplicated, never removed), and to a
+ * relay already running on its port. Returns lines for the CLI to print.
+ */
+export async function syncOrigins(
+  serverName: string,
+  origins: readonly string[],
+  deps: { fetch?: typeof fetch } = {},
+): Promise<{ added: string[]; live: "updated" | "not-running" | "refused"; lines: string[] }> {
+  const config = await loadConfig(serverName);
+  const before = config.allowedOrigins ?? [];
+  const added = origins.filter((o) => !before.includes(o));
+  if (added.length)
+    await saveConfig(serverName, { ...config, allowedOrigins: [...before, ...added] });
+  const lines = [
+    added.length
+      ? `  config: added ${added.join(", ")} to allowedOrigins (${configPath(serverName)})`
+      : `  config: allowedOrigins already has ${origins.join(", ")}`,
+  ];
+  if (!config.secret) return { added, live: "not-running", lines };
+  const port = config.port ?? DEFAULT_PORT;
+  const res = await (deps.fetch ?? fetch)(`http://127.0.0.1:${port}/origins`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${await clientTokenOf(config.secret)}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ origins }),
+  }).catch(() => null);
+  if (!res)
+    return {
+      added,
+      live: "not-running",
+      lines: [...lines, `  relay: not running on ${port} — it will start with these origins`],
+    };
+  if (!res.ok) {
+    // An older relay without /origins: it only reads origins at start.
+    return {
+      added,
+      live: "refused",
+      lines: [
+        ...lines,
+        `  relay: running on ${port} but did not take the origins (${res.status}) — run \`mcp-relay stop --server ${serverName}\` so it restarts with them`,
+      ],
+    };
+  }
+  return {
+    added,
+    live: "updated",
+    lines: [...lines, `  relay: running on ${port} — now admits ${origins.join(", ")}`],
+  };
+}
+
 export async function runRelayCli(opts: RelayCliOptions = {}): Promise<void> {
   const argv = opts.argv ?? process.argv.slice(2);
   if (argv[0] === "native-host") return nativeHostCommand(opts, argv);
@@ -207,11 +260,17 @@ export async function runRelayCli(opts: RelayCliOptions = {}): Promise<void> {
       origins,
       command: { node: process.execPath, script: process.argv[1] as string },
     });
+    // The relay admits only the origins in its config — and a running one, only those it
+    // started with. An extension reloaded under a new id (Rohan, 2026-12) was refused until
+    // the config was edited by hand and the relay stopped. So: add the origins to the
+    // config (idempotent), and hand them to a running relay so it takes them at once.
+    const sync = args.origins.length ? await syncOrigins(serverName, args.origins) : null;
     const lines = [
       `Installed native host ${r.hostName}`,
       `  launcher: ${r.launcher}`,
       ...r.manifests.map((m) => `  manifest: ${m}`),
       ...r.registryKeys.map((k) => `  registry: HKCU\\${k}`),
+      ...(sync ? sync.lines : []),
       'The extension needs the "nativeMessaging" permission.',
     ];
     process.stdout.write(`${lines.join("\n")}\n`);

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A CI build (`CI` set, `failOnWarn: "ci-only"`) no longer fails on tsdown's notice that its tsgo declaration generator is deprecated on TypeScript 7.0 (the fleet pins 7.0.2); that one message is suppressed, every other warning still fails. Consumers: none to change.
+- 0.2.1: ranges from the fleet catalog, always >=floor (peers @classytic/primitives >=0.41.0, @modelcontextprotocol/client >=2.5.0, @modelcontextprotocol/server >=2.5.0). Built with tsdown 0.23 and TypeScript 7 (declarations keep their docblocks), tested on vitest 5; installs with pnpm; release notes come from changesets. Consumers: meet the raised peer floors.
+
 ## 0.2.0 — 2026-11-13
 
 Endpoints beyond browser extensions — a desktop app's plugin (Adobe UXP, Figma,

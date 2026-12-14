@@ -133,7 +133,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
     ...opts.relay,
   });
   const http = createHttpMcp({ relay, clientToken, logger });
-  /** Live: `pair-code --origin` adds to it while the relay runs. */
+  /** Live: `pair-code --origin` and `install-native --origin` add to it while the relay runs. */
   const allowedOrigins = new Set(opts.allowedOrigins);
   const codes = createPairingCodes(opts.pairingCodes);
   const wss = new WebSocketServer({
@@ -162,6 +162,24 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
         const issued = codes.issue();
         logger.info("relay: pairing code issued", origin ? { origin } : {});
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(issued));
+      });
+    }
+    if (url.pathname === "/origins" && req.method === "POST") {
+      // `install-native --origin` on a running relay: an extension that came back with a
+      // new id is admitted at once, no restart. A local process with the client token only.
+      if (req.headers.origin !== undefined || !hasBearer(req, clientToken))
+        return void res.writeHead(401).end();
+      return void readJson(req).then((body) => {
+        const list = Array.isArray(body?.origins) ? body.origins : [];
+        const added = list.filter(
+          (o: unknown): o is string =>
+            typeof o === "string" && o.length > 0 && !allowedOrigins.has(o),
+        );
+        for (const o of added) allowedOrigins.add(o);
+        if (added.length) logger.info("relay: origins added", { origins: added });
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ added, allowedOrigins: [...allowedOrigins] }));
       });
     }
     if (url.pathname === "/pair") {
