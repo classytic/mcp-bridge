@@ -12,6 +12,8 @@
  * Every request must name a loopback Host (DNS-rebinding guard).
  */
 
+import { unwatchFile, watchFile } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -34,6 +36,7 @@ import {
 } from "../relay.js";
 import { DEFAULT_PORT } from "./config.js";
 import { createHttpMcp, hasBearer, MCP_PATH } from "./http-mcp.js";
+import { handleStore, type RelayStoreOptions, STORE_PATH } from "./store.js";
 
 export interface DaemonOptions {
   serverName: string;
@@ -59,6 +62,23 @@ export interface DaemonOptions {
   info?: PeerInfo;
   /** @default 600000 (10 min). 0 = never. */
   idleExitMs?: number;
+  /**
+   * The pairing's config file (`<configDir>/<server>.json`). Watched while the daemon runs:
+   * origins added to or removed from its `allowedOrigins` apply at once (an extension that came
+   * back under a new id, after `install-native` / `pair` rewrote the file), and a changed
+   * `secret` stops the daemon — every connection was paired with the old one — so the next
+   * client starts it afresh. `allowedOrigins` given here and origins added live (`/origins`,
+   * `pair-code`) stay. Omitted: nothing is watched.
+   */
+  configFile?: string;
+  /** @default 1000 — how often `configFile` is checked (ms). */
+  configPollMs?: number;
+  /**
+   * A file store for the endpoint and local clients (`GET` / `PUT /store/<path>`), e.g. an
+   * extension keeping its settings where a reinstall or another profile finds them. See
+   * `./store.ts`. Omitted: no store.
+   */
+  store?: RelayStoreOptions;
   logger?: RelayLogger;
   onStatus?: (status: RelayStatus) => void;
   relay?: Pick<
@@ -135,6 +155,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
   const http = createHttpMcp({ relay, clientToken, logger });
   /** Live: `pair-code --origin` and `install-native --origin` add to it while the relay runs. */
   const allowedOrigins = new Set(opts.allowedOrigins);
+  /** Origins from the options and ones added while running — a config reload never drops them. */
+  const keptOrigins = new Set(opts.allowedOrigins);
   const codes = createPairingCodes(opts.pairingCodes);
   const wss = new WebSocketServer({
     noServer: true,
@@ -152,13 +174,26 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
         if (!res.headersSent) res.writeHead(500).end();
       });
     }
+    if (opts.store && url.pathname.startsWith(STORE_PATH)) {
+      return void handleStore(req, res, {
+        ...opts.store,
+        authorized: (r) => hasBearer(r, clientToken),
+        admitted: (origin) => allowedOrigins.has(origin),
+      }).catch((e: unknown) => {
+        logger.warn("relay: /store failed", { error: String(e) });
+        if (!res.headersSent) res.writeHead(500).end();
+      });
+    }
     if (url.pathname === "/pair/code" && req.method === "POST") {
       // The CLI asks for a code: a local process holding the client token, never a page.
       if (req.headers.origin !== undefined || !hasBearer(req, clientToken))
         return void res.writeHead(401).end();
       return void readJson(req).then((body) => {
         const origin = typeof body?.origin === "string" ? body.origin : undefined;
-        if (origin) allowedOrigins.add(origin);
+        if (origin) {
+          allowedOrigins.add(origin);
+          keptOrigins.add(origin);
+        }
         const issued = codes.issue();
         logger.info("relay: pairing code issued", origin ? { origin } : {});
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(issued));
@@ -175,7 +210,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
           (o: unknown): o is string =>
             typeof o === "string" && o.length > 0 && !allowedOrigins.has(o),
         );
-        for (const o of added) allowedOrigins.add(o);
+        for (const o of added) {
+          allowedOrigins.add(o);
+          keptOrigins.add(o);
+        }
         if (added.length) logger.info("relay: origins added", { origins: added });
         res
           .writeHead(200, { "content-type": "application/json" })
@@ -319,6 +357,57 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
     `relay: listening on ws://${host}:${port}${path} and http://${host}:${port}${MCP_PATH}`,
   );
 
+  // The config file, re-read when it changes (see `configFile`).
+  let lastConfig = "";
+  const onConfigChange = async () => {
+    if (!opts.configFile) return;
+    let text: string;
+    try {
+      text = await readFile(opts.configFile, "utf8");
+    } catch {
+      return; // gone or mid-write: keep what we have
+    }
+    if (text === lastConfig) return;
+    let cfg: { secret?: unknown; allowedOrigins?: unknown };
+    try {
+      cfg = JSON.parse(text) as typeof cfg;
+    } catch {
+      return; // a half-written file: the next poll sees the whole one
+    }
+    lastConfig = text;
+    if (typeof cfg.secret === "string" && cfg.secret !== opts.secret) {
+      logger.warn(
+        "relay: the pairing secret in the config changed — stopping; the next client starts the relay with it",
+      );
+      return void stop("closed");
+    }
+    const listed = Array.isArray(cfg.allowedOrigins)
+      ? cfg.allowedOrigins.filter((o): o is string => typeof o === "string" && o.length > 0)
+      : [];
+    const next = new Set([...keptOrigins, ...listed]);
+    const added = [...next].filter((o) => !allowedOrigins.has(o));
+    const removed = [...allowedOrigins].filter((o) => !next.has(o));
+    if (!added.length && !removed.length) return;
+    allowedOrigins.clear();
+    for (const o of next) allowedOrigins.add(o);
+    logger.info("relay: allowed origins reloaded from the config", { added, removed });
+  };
+  if (opts.configFile) {
+    lastConfig = await readFile(opts.configFile, "utf8").catch(() => "");
+    // Origins the file itself lists are the file's to remove later; only the rest are kept.
+    try {
+      const listed = (JSON.parse(lastConfig) as { allowedOrigins?: unknown }).allowedOrigins;
+      if (Array.isArray(listed)) for (const o of listed) keptOrigins.delete(o as string);
+    } catch {
+      /* no readable config yet */
+    }
+    watchFile(
+      opts.configFile,
+      { interval: opts.configPollMs ?? 1000, persistent: false },
+      () => void onConfigChange(),
+    );
+  }
+
   let resolveDone: (why: "idle" | "closed") => void = () => {};
   const done = new Promise<"idle" | "closed">((r) => (resolveDone = r));
   let stopped = false;
@@ -326,6 +415,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonStart> {
     if (stopped) return;
     stopped = true;
     clearInterval(idleTimer);
+    if (opts.configFile) unwatchFile(opts.configFile);
     relay.close();
     await http.close();
     for (const ws of wss.clients) ws.terminate();

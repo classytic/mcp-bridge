@@ -50,7 +50,11 @@ for (const m of literalMatches) literalEntries.add(m[1]);
 const regexMatches = tsdownSrc.matchAll(/\/\^([^/]+)\\\//g);
 for (const m of regexMatches) regexEntries.push(new RegExp(`^${m[1]}/`));
 
+// `neverBundle: true` keeps every dependency external, so it covers every peer.
+const neverBundleAll = /\bneverBundle\s*:\s*true\b/.test(tsdownSrc);
+
 const isCovered = (peer) => {
+  if (neverBundleAll) return "neverBundle: true";
   if (literalEntries.has(peer)) return "literal";
   for (const re of regexEntries) {
     if (re.test(peer)) return `regex ${re.source}`;

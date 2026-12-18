@@ -42,3 +42,4 @@ export {
   windowsRegistry,
 } from "./native-install.js";
 export { runStdioShim, type StdioShimOptions } from "./stdio-shim.js";
+export { handleStore, type RelayStoreOptions, STORE_PATH, storeSegments } from "./store.js";

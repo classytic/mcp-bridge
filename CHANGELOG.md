@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-18
+
+- The relay daemon follows its config file (`<configDir>/<server>.json`): origins added to or removed from `allowedOrigins` apply while it runs, so an extension back under a new id is admitted without restarting the relay after `install-native` / `pair`; a changed pairing secret stops the daemon so the next client starts it with the new one. `startDaemon` takes `configFile` (and `configPollMs`); `mcp-relay daemon` passes it. Origins given at start or added live (`/origins`, `pair-code`) are kept. Consumers: nothing to change.
+- A file store on the daemon for the endpoint and local clients: `GET` / `PUT /store/<path>` (client bearer token; no Origin, or an admitted origin with CORS and Private Network Access), files under `<configDir>/<server>/`, written atomically, paths of plain segments only, 2 MiB cap. `startDaemon({ store: { dir } })`; `mcp-relay daemon` turns it on. Lets an extension keep settings where a reinstall, another profile or an agent on the machine finds them.
+
 - A CI build (`CI` set, `failOnWarn: "ci-only"`) no longer fails on tsdown's notice that its tsgo declaration generator is deprecated on TypeScript 7.0 (the fleet pins 7.0.2); that one message is suppressed, every other warning still fails. Consumers: none to change.
 - 0.2.1: ranges from the fleet catalog, always >=floor (peers @classytic/primitives >=0.41.0, @modelcontextprotocol/client >=2.5.0, @modelcontextprotocol/server >=2.5.0). Built with tsdown 0.23 and TypeScript 7 (declarations keep their docblocks), tested on vitest 5; installs with pnpm; release notes come from changesets. Consumers: meet the raised peer floors.
 

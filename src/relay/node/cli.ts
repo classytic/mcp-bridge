@@ -18,11 +18,13 @@
  *   native-host      (what Chrome launches; not for people)
  */
 
+import { join } from "node:path";
 import { clientTokenOf } from "../../auth/index.js";
 import type { RelayLogger } from "../relay.js";
 import { parseToolPatterns } from "../tool-filter.js";
 import { ensureDaemon, probeDaemon, spawnDetached } from "./attach.js";
 import {
+  configDir,
   configPath,
   DEFAULT_PORT,
   defaultDownloadsDir,
@@ -355,6 +357,11 @@ export async function runRelayCli(opts: RelayCliOptions = {}): Promise<void> {
       logger,
       // A pairing made before `pair` set a downloads folder still saves files: default it here too.
       files: nodeFiles({ roots, downloadsDir: config.downloadsDir ?? defaultDownloadsDir() }),
+      // `install-native` / `pair` rewriting the config reaches the running relay (an
+      // extension back under a new id was refused until the daemon was restarted).
+      configFile: configPath(serverName),
+      // Files the extension keeps on this machine (house rules …): <configDir>/<server>/.
+      store: { dir: join(configDir(), serverName.replace(/[^\w.-]/g, "_")) },
     });
     if (!started.ok) {
       if (started.reason === "port-in-use")

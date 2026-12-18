@@ -1,6 +1,6 @@
 {
   "name": "@classytic/mcp-bridge",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Expose a browser extension (or any app that can open a WebSocket) to MCP clients — Claude Code, Codex, Gemini CLI. A local relay speaks MCP over stdio; the extension dials it and serves MCP sessions. Versioned wire contract, origin + token checks, local files, reconnect, conformance suite.",
   "type": "module",
   "sideEffects": false,
